@@ -124,6 +124,7 @@ label.f{display:block;font-size:12px;font-weight:600;color:#555;margin:10px 0 4p
 .inp{width:100%;border:1.5px solid var(--linha);border-radius:10px;padding:11px 12px;background:#fff;outline:none}
 .inp:focus{border-color:var(--laranja)}
 .linha2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ajustes{display:grid;grid-template-columns:1fr 84px;gap:0 10px;margin-top:12px;padding:4px 14px 14px}.ajustes .f{margin-top:10px}
 .seg{display:flex;background:#ecebe7;border-radius:12px;padding:3px;gap:3px}
 .seg button{flex:1;border:0;background:none;border-radius:10px;padding:9px 4px;font-weight:600;font-size:13px;color:#555}
 .seg button.on{background:#fff;color:var(--txt);box-shadow:0 1px 3px rgba(0,0,0,.12)}
@@ -570,7 +571,8 @@ function lSalvarPedido(d) {
     return { produto_id: pr.id, nome: pr.nome, unidade: pr.unidade || 'UN', qtd: r3(it.qtd), preco_cent: it.preco_cent, total_cent: tot };
   });
   if (d.desconto_cent > sub) throw falha('Desconto maior que o subtotal.');
-  const total = sub - d.desconto_cent, pagoAntes = p ? p.pago_cent : 0, cli = d.cliente_id ? LOC.cli(d.cliente_id) : null;
+  const acr = d.acrescimo_cent || 0;
+  const total = sub - d.desconto_cent + acr, pagoAntes = p ? p.pago_cent : 0, cli = d.cliente_id ? LOC.cli(d.cliente_id) : null;
   if (total < pagoAntes) throw falha('O total ficou menor que o já recebido (' + R$(pagoAntes) + '). Estorne um recebimento antes.');
   const pg = d.pagamento; let entrada = 0;
   if (pg) {
@@ -584,7 +586,7 @@ function lSalvarPedido(d) {
     }
   }
   const campos = { cliente_id: cli ? cli.id : '', cliente_nome: cli ? cli.nome : 'Consumidor', itens: itens, resumo: itens.map(i => qf(i.qtd) + 'x ' + i.nome).join('; '),
-    desconto_cent: d.desconto_cent, total_cent: total, obs: d.obs, atualizado_em: agora(), status: d.arquivar ? 'ARQUIVADO' : 'ABERTO' };
+    desconto_cent: d.desconto_cent, acrescimo_cent: acr, total_cent: total, obs: d.obs, atualizado_em: agora(), status: d.arquivar ? 'ARQUIVADO' : 'ABERTO' };
   if (p) {
     Object.assign(p, campos); recalc(p);
     if (agendado(p) > p.saldo_cent) lResetAgenda(p);
@@ -927,6 +929,7 @@ function reciboHtml(p, semPreco) {
     <div class="kv"><span>Situação</span><b>${p.status === 'CANCELADO' ? 'Cancelado' : p.situacao === 'PAGO' ? 'Pago' : p.situacao === 'PARCIAL' ? 'Pago em parte' : 'Pendente'}${p.status === 'ABERTO' ? ' · aberto' : ''}</b></div>
     <div class="its">${p.itens.map(i => `<div class="kv"><span style="color:#333">${qf(i.qtd, i.unidade)} × ${esc(i.nome)}${semPreco ? '' : `<br><small style="color:#999">(${R$(i.preco_cent)})</small>`}</span>${semPreco ? '' : `<b>${R$(i.total_cent)}</b>`}</div>`).join('')}</div>
     ${!semPreco && p.desconto_cent ? `<div class="kv"><span>Desconto</span><b>-${R$(p.desconto_cent)}</b></div>` : ''}
+    ${!semPreco && p.acrescimo_cent ? `<div class="kv"><span>Acréscimo</span><b>+${R$(p.acrescimo_cent)}</b></div>` : ''}
     ${semPreco ? '' : `<div class="kv tot"><span style="color:#333">Total</span><span>${R$(p.total_cent)}</span></div>
     <div class="kv"><span>Pago</span><b style="color:var(--verde)">${R$(p.pago_cent)}</b></div>
     ${p.saldo_cent > 0 ? `<div class="kv"><span>Falta pagar</span><b style="color:var(--verm)">${R$(p.saldo_cent)}</b></div>` : ''}`}
@@ -991,6 +994,7 @@ function compartilharPedido(p, semPreco) {
   if (!semPreco) {
     l.push('');
     if (p.desconto_cent) l.push('Desconto: -' + R$(p.desconto_cent));
+    if (p.acrescimo_cent) l.push('Acréscimo: +' + R$(p.acrescimo_cent));
     l.push('*Total: ' + R$(p.total_cent) + '*');
     if (p.pago_cent) l.push('Pago: ' + R$(p.pago_cent));
     if (p.saldo_cent > 0) l.push('Falta: ' + R$(p.saldo_cent));
@@ -1095,7 +1099,7 @@ function abrirEditor(p) {
     id: p ? p.id : null, numero: p ? p.numero : null, pago: p ? p.pago_cent : 0, idem: novoIdem(),
     itens: p ? p.itens.map(i => ({ produto_id: i.produto_id, nome: i.nome, unidade: i.unidade, qtd: i.qtd, preco_cent: i.preco_cent })) : [],
     cliente: p && p.cliente_id ? { id: p.cliente_id, nome: p.cliente_nome } : null,
-    desconto: p ? p.desconto_cent : 0, obs: p ? p.obs : '', pg: p ? 'NADA' : 'AVISTA', forma: ultimaForma(), entrada: 0, parc: {}, arquivar: true
+    desconto: p ? p.desconto_cent : 0, acrescimo: p ? p.acrescimo_cent || 0 : 0, pctD: null, pctA: null, obs: p ? p.obs : '', pg: p ? 'NADA' : 'AVISTA', forma: ultimaForma(), entrada: 0, parc: {}, arquivar: true
   };
   ir('editor');
 }
@@ -1107,8 +1111,13 @@ VIEWS.editor = {
     <div class="carrinho lista" id="eCar"></div>
     <h2 class="sec">Cliente</h2>
     <button class="item" id="eCli"></button>
-    <div class="linha2"><div><label class="f">Desconto (R$)</label><input class="inp" id="eDesc" inputmode="decimal" value="${cv(E.desconto)}" placeholder="0,00"></div>
-    <div><label class="f">Observação</label><input class="inp" id="eObs" maxlength="300" value="${esc(E.obs)}"></div></div>
+    <div class="card ajustes">
+      <div class="aj"><label class="f">Desconto (R$)</label><input class="inp" id="eDesc" inputmode="decimal" value="${cv(E.desconto)}" placeholder="0,00"></div>
+      <div class="aj pc"><label class="f">%</label><input class="inp" id="eDescP" inputmode="decimal" placeholder="0"></div>
+      <div class="aj"><label class="f">Acréscimo (R$)</label><input class="inp" id="eAcr" inputmode="decimal" value="${cv(E.acrescimo)}" placeholder="0,00"></div>
+      <div class="aj pc"><label class="f">%</label><input class="inp" id="eAcrP" inputmode="decimal" placeholder="0"></div>
+    </div>
+    <label class="f">Observação</label><input class="inp" id="eObs" maxlength="300" value="${esc(E.obs)}" placeholder="Aparece no recibo do pedido">
     <div class="totais" id="eTot"></div>
     <h2 class="sec" id="ePgT">Pagamento</h2>
     <div class="seg" id="ePg">
@@ -1123,7 +1132,7 @@ VIEWS.editor = {
     if (!E) return ir('inicio');
     const q = $('#eQ'), freq = frequencia();
     const subtotal = () => E.itens.reduce((s, i) => s + Math.round(i.qtd * i.preco_cent), 0);
-    const total = () => Math.max(0, subtotal() - (E.desconto || 0));
+    const total = () => Math.max(0, subtotal() - (E.desconto || 0) + (E.acrescimo || 0));
     const saldo = () => total() - E.pago;
     // barra fixa do carrinho (total sempre à vista, perto do polegar)
     let barra = $('#barraCar');
@@ -1169,9 +1178,17 @@ VIEWS.editor = {
       if (novo) flash($('#eCar').querySelector(`[data-pid="${novo}"]`));
       totais();
     };
+    const pctTxt = v => v == null ? '' : String(Math.round(v * 100) / 100).replace('.', ',');
+    const ajustarPct = () => {
+      const sub = subtotal();
+      if (E.pctD != null) { E.desconto = Math.min(sub, Math.round(sub * E.pctD / 100)); const i = $('#eDesc'); if (i && document.activeElement !== i) i.value = cv(E.desconto); }
+      if (E.pctA != null) { E.acrescimo = Math.round(sub * E.pctA / 100); const i = $('#eAcr'); if (i && document.activeElement !== i) i.value = cv(E.acrescimo); }
+    };
     const totais = () => {
+      ajustarPct();
       $('#eTot').innerHTML = `<div class="kv"><span>Itens</span><b>${E.itens.length}</b></div><div class="kv"><span>Subtotal</span><b>${R$(subtotal())}</b></div>
         ${E.desconto ? `<div class="kv"><span>Desconto</span><b>-${R$(E.desconto)}</b></div>` : ''}
+        ${E.acrescimo ? `<div class="kv"><span>Acréscimo</span><b>+${R$(E.acrescimo)}</b></div>` : ''}
         ${E.pago ? `<div class="kv"><span>Já recebido</span><b>${R$(E.pago)}</b></div>` : ''}
         <div class="kv" style="align-items:baseline"><span>${E.pago ? 'Falta receber' : 'Total'}</span><span class="grande">${R$(E.pago ? saldo() : total())}</span></div>`;
       $('#bcN').textContent = E.itens.length + ' item(ns)' + (E.cliente ? ' · ' + E.cliente.nome : '');
@@ -1227,7 +1244,13 @@ VIEWS.editor = {
       carrinho();
     });
     $('#eCli').onclick = () => escolherCliente(c => { E.cliente = c ? { id: c.id, nome: c.nome } : null; cliente(); totais(); if (E.pg === 'FIADO') pagamento(); flash($('#eCli')); });
-    $('#eDesc').oninput = e => { E.desconto = Math.max(0, cent(e.target.value) || 0); totais(); };
+    const pctDe = v => { const sub = subtotal(); return sub ? Math.round(v / sub * 10000) / 100 : null; };
+    $('#eDesc').oninput = e => { E.pctD = null; E.desconto = Math.max(0, cent(e.target.value) || 0); $('#eDescP').value = E.desconto ? pctTxt(pctDe(E.desconto)) : ''; totais(); };
+    $('#eAcr').oninput = e => { E.pctA = null; E.acrescimo = Math.max(0, cent(e.target.value) || 0); $('#eAcrP').value = E.acrescimo ? pctTxt(pctDe(E.acrescimo)) : ''; totais(); };
+    $('#eDescP').oninput = e => { const v = num(e.target.value); E.pctD = v > 0 ? Math.min(100, v) : null; if (E.pctD == null) E.desconto = 0; totais(); $('#eDesc').value = E.desconto ? cv(E.desconto) : ''; };
+    $('#eAcrP').oninput = e => { const v = num(e.target.value); E.pctA = v > 0 ? Math.min(1000, v) : null; if (E.pctA == null) E.acrescimo = 0; totais(); $('#eAcr').value = E.acrescimo ? cv(E.acrescimo) : ''; };
+    if (E.desconto) $('#eDescP').value = pctTxt(pctDe(E.desconto));
+    if (E.acrescimo) $('#eAcrP').value = pctTxt(pctDe(E.acrescimo));
     $('#eObs').oninput = e => { E.obs = e.target.value; };
     $('#ePg').onclick = e => { const b = e.target.closest('button'); if (!b) return; E.pg = b.dataset.pg; pagamento(); };
     $('#eArq').onchange = e => { E.arquivar = e.target.checked; };
@@ -1239,7 +1262,7 @@ VIEWS.editor = {
         const resto = saldo() - E.entrada;
         pg = { tipo: 'FIADO', entrada_cent: E.entrada, forma: E.forma, parcelas: resto > 0 && E.parc.lista ? E.parc.lista.map(x => ({ vencimento: x.vencimento, valor_cent: x.valor_cent })) : [] };
       }
-      const d = { id: E.id, idem: E.idem, cliente_id: E.cliente ? E.cliente.id : '', desconto_cent: E.desconto, obs: E.obs, arquivar: E.arquivar,
+      const d = { id: E.id, idem: E.idem, cliente_id: E.cliente ? E.cliente.id : '', desconto_cent: E.desconto, acrescimo_cent: E.acrescimo || 0, obs: E.obs, arquivar: E.arquivar,
         itens: E.itens.map(i => ({ produto_id: i.produto_id, qtd: i.qtd, preco_cent: i.preco_cent })), pagamento: pg };
       const editando = !!E.id;
       const p = acao('salvarPedido', d, (editando ? 'Edição do pedido nº ' : 'Venda nº ') + (E.numero || '…'), () => lSalvarPedido(d), e.target);
@@ -1724,7 +1747,9 @@ function docPedido(p, semPreco) {
   });
   if (!semPreco) {
     L.push({ hr: 1 });
-    if (p.desconto_cent) L.push({ lr: ['Subtotal', mo(p.total_cent + p.desconto_cent)] }, { lr: ['Desconto', '-' + mo(p.desconto_cent)] });
+    if (p.desconto_cent || p.acrescimo_cent) L.push({ lr: ['Subtotal', mo(p.total_cent + p.desconto_cent - (p.acrescimo_cent || 0))] });
+    if (p.desconto_cent) L.push({ lr: ['Desconto', '-' + mo(p.desconto_cent)] });
+    if (p.acrescimo_cent) L.push({ lr: ['Acréscimo', '+' + mo(p.acrescimo_cent)] });
     L.push({ lr: ['TOTAL', 'R$ ' + mo(p.total_cent)], b: 1, g: 1 });
     if (p.pago_cent) L.push({ lr: ['Pago', mo(p.pago_cent)] });
     if (p.saldo_cent > 0) L.push({ lr: ['FALTA PAGAR', 'R$ ' + mo(p.saldo_cent)], b: 1 });
