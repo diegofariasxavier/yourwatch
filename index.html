@@ -251,11 +251,20 @@ nav.baixo{padding-top:8px}nav.baixo button{min-height:48px}
 @keyframes pulso{50%{transform:scale(1.5);opacity:.45}}
 .prov{font-size:10px;color:var(--laranja);font-weight:600}
 /* Frequência de uso: mais vendidos ao alcance de um toque */
-.mv{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px}
+.mv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
 @media(min-width:600px){.mv{grid-template-columns:repeat(4,1fr)}}
 .mv button{background:#fff;border:0;border-radius:12px;box-shadow:var(--sombra);padding:10px 12px;text-align:left;min-height:58px}
 .mv button b{display:block;font-size:13px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mv button span{font-size:12px;color:var(--laranja);font-weight:700}
+/* miniatura do produto */
+.mini{--t:40px;width:var(--t);height:var(--t);flex:none;border-radius:9px;background:#f1efe9 center/cover no-repeat;display:inline-flex;align-items:center;justify-content:center;
+  font-style:normal;font-weight:800;color:#b9b2a2;font-size:calc(var(--t) * .42);overflow:hidden;vertical-align:middle;box-shadow:inset 0 0 0 1px rgba(0,0,0,.05)}
+.mv button{display:flex;gap:8px;align-items:center;min-width:0}.mv button .tx{min-width:0;flex:1}
+.carrinho .ln .nmw{display:flex;gap:10px;align-items:center;min-width:0}
+.its .kv .mini{margin-right:8px}
+.foto-prod{display:flex;gap:14px;align-items:center;margin-top:4px}
+.foto-prod .mini{--t:88px;border-radius:14px;cursor:pointer}
+@media print{.mini{display:none!important}}
 /* Barra do carrinho: total sempre visível, perto do polegar */
 .barra-car{position:fixed;left:12px;right:12px;bottom:76px;z-index:24;max-width:956px;margin:0 auto;background:var(--preto);color:#fff;border-radius:16px;padding:10px 10px 10px 16px;display:flex;align-items:center;gap:10px;box-shadow:0 10px 30px rgba(0,0,0,.3);animation:sobe var(--t3) var(--mola)}
 .barra-car .bt{flex:1;min-width:0}
@@ -344,6 +353,30 @@ function num(s) {
 }
 const cent = s => { const n = num(s); return isFinite(n) ? Math.round(n * 100) : NaN; };
 const cv = c => c ? (c / 100).toFixed(2).replace('.', ',') : '';
+// Miniatura do produto (foto ou inicial do nome). Aceita o produto ou o id.
+function mini(p, t) {
+  if (typeof p === 'string') p = LOC.prod(p) || { nome: '' };
+  const f = p && p.foto, st = (t ? '--t:' + t + 'px;' : '') + (f ? `background-image:url('${f}')` : '');
+  return `<i class="mini" style="${st}" aria-hidden="true">${f ? '' : esc(((p && p.nome) || '?').trim().charAt(0).toUpperCase())}</i>`;
+}
+// Reduz a foto no aparelho: recorte quadrado 160px, JPEG (~5 KB). Devolve data URL.
+function reduzirFoto(arq) {
+  return new Promise((ok, no) => {
+    const url = URL.createObjectURL(arq), img = new Image();
+    img.onload = () => {
+      const T = 160, c = document.createElement('canvas'), lado = Math.min(img.width, img.height);
+      c.width = c.height = T;
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, T, T);
+      x.drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, T, T);
+      URL.revokeObjectURL(url);
+      let q = .72, d = c.toDataURL('image/jpeg', q);
+      while (d.length > 30000 && q > .3) { q -= .1; d = c.toDataURL('image/jpeg', q); }
+      ok(d);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(falha('Não consegui abrir essa imagem.')); };
+    img.src = url;
+  });
+}
 function somaDias(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function somaMes(iso, n) {
   const p = iso.split('-').map(Number), t = p[0] * 12 + p[1] - 1 + n, y = Math.floor(t / 12), m = t % 12 + 1;
@@ -487,9 +520,11 @@ function sincronizar() {
   if (FILA.length) return; // primeiro esvazia a fila
   sincronizando = true;
   const v = VER;
-  chamar('sincronizar', {}).then(r => {
+  const fotos = {}; (ST.produtos || []).forEach(p => { if (p.foto) fotos[p.id] = p.revision; });
+  chamar('sincronizar', { fotos: fotos }).then(r => {
     sincronizando = false;
     if (FILA.length || v !== VER) return agendarSync(800); // chegou ação nova no meio: não sobrescreve
+    (r.produtos || []).forEach(p => { if (p.foto_mesma) { const a = LOC.prod(p.id); p.foto = a ? a.foto || '' : ''; delete p.foto_mesma; } });
     ST = Object.assign({ ok: true }, r); S.hoje = r.hoje;
     persistir(); redesenhar();
   }).catch(e => { sincronizando = false; if (e.codigo === 'SESSAO') sair(true); });
@@ -927,7 +962,7 @@ function reciboHtml(p, semPreco) {
     <div class="kv"><span>Cliente</span><b>${esc(p.cliente_nome)}</b></div>
     <div class="kv"><span>Vendedor</span><b>${esc(p.usuario)}</b></div>
     <div class="kv"><span>Situação</span><b>${p.status === 'CANCELADO' ? 'Cancelado' : p.situacao === 'PAGO' ? 'Pago' : p.situacao === 'PARCIAL' ? 'Pago em parte' : 'Pendente'}${p.status === 'ABERTO' ? ' · aberto' : ''}</b></div>
-    <div class="its">${p.itens.map(i => `<div class="kv"><span style="color:#333">${qf(i.qtd, i.unidade)} × ${esc(i.nome)}${semPreco ? '' : `<br><small style="color:#999">(${R$(i.preco_cent)})</small>`}</span>${semPreco ? '' : `<b>${R$(i.total_cent)}</b>`}</div>`).join('')}</div>
+    <div class="its">${p.itens.map(i => `<div class="kv"><span style="color:#333;display:flex;align-items:center">${mini(i.produto_id, 30)}<span>${qf(i.qtd, i.unidade)} × ${esc(i.nome)}${semPreco ? '' : `<br><small style="color:#999">(${R$(i.preco_cent)})</small>`}</span></span>${semPreco ? '' : `<b>${R$(i.total_cent)}</b>`}</div>`).join('')}</div>
     ${!semPreco && p.desconto_cent ? `<div class="kv"><span>Desconto</span><b>-${R$(p.desconto_cent)}</b></div>` : ''}
     ${!semPreco && p.acrescimo_cent ? `<div class="kv"><span>Acréscimo</span><b>+${R$(p.acrescimo_cent)}</b></div>` : ''}
     ${semPreco ? '' : `<div class="kv tot"><span style="color:#333">Total</span><span>${R$(p.total_cent)}</span></div>
@@ -1143,7 +1178,7 @@ VIEWS.editor = {
     const maisVendidos = () => {
       if (q.value.trim()) { $('#eMV').innerHTML = ''; return; }
       const top = ST.produtos.filter(p => p.ativo === 'S').sort((a, b) => (freq[b.id] || 0) - (freq[a.id] || 0) || a.nome.localeCompare(b.nome)).slice(0, 8);
-      $('#eMV').innerHTML = top.length ? '<div style="font-size:12px;font-weight:600;color:var(--mut);margin:0 2px 6px">Mais vendidos</div><div class="mv" id="mvG">' + top.map(p => `<button data-add="${esc(p.id)}"><b>${esc(p.nome)}</b><span>${R$(p.preco_cent)}</span></button>`).join('') + '</div>' : '';
+      $('#eMV').innerHTML = top.length ? '<div style="font-size:12px;font-weight:600;color:var(--mut);margin:0 2px 6px">Mais vendidos</div><div class="mv" id="mvG">' + top.map(p => `<button data-add="${esc(p.id)}">${mini(p, 36)}<div class="tx"><b>${esc(p.nome)}</b><span>${R$(p.preco_cent)}</span></div></button>`).join('') + '</div>' : '';
     };
     const sugerir = () => {
       const v = q.value.trim().toLowerCase();
@@ -1151,7 +1186,7 @@ VIEWS.editor = {
       if (!v) { $('#eSug').innerHTML = ''; return; }
       const l = ST.produtos.filter(p => p.ativo === 'S' && (p.nome.toLowerCase().indexOf(v) >= 0 || (p.codigo && p.codigo.indexOf(v) === 0) || (p.categoria || '').toLowerCase().indexOf(v) === 0))
         .sort((a, b) => (b.nome.toLowerCase().indexOf(v) === 0) - (a.nome.toLowerCase().indexOf(v) === 0) || (freq[b.id] || 0) - (freq[a.id] || 0)).slice(0, 12);
-      $('#eSug').innerHTML = '<div class="sugest">' + (l.length ? l.map(p => `<button data-add="${esc(p.id)}"><div style="flex:1"><div style="font-weight:600">${esc(p.nome)}</div><div style="font-size:12px;color:${p.qtd <= 0 ? 'var(--verm)' : 'var(--mut)'}">estoque ${qf(p.qtd, p.unidade)}${p.codigo ? ' · ' + esc(p.codigo) : ''}</div></div><b>${R$(p.preco_cent)}</b></button>`).join('')
+      $('#eSug').innerHTML = '<div class="sugest">' + (l.length ? l.map(p => `<button data-add="${esc(p.id)}">${mini(p, 38)}<div style="flex:1;min-width:0"><div style="font-weight:600">${esc(p.nome)}</div><div style="font-size:12px;color:${p.qtd <= 0 ? 'var(--verm)' : 'var(--mut)'}">estoque ${qf(p.qtd, p.unidade)}${p.codigo ? ' · ' + esc(p.codigo) : ''}</div></div><b>${R$(p.preco_cent)}</b></button>`).join('')
         : `<div class="vazio" style="padding:16px">Nenhum produto. <button class="btn peq" id="eNovoP">＋ Cadastrar "${esc(q.value.trim())}"</button></div>`) + '</div>';
       const np = $('#eNovoP');
       if (np) np.onclick = () => abrirProduto(null, { nome: q.value.trim() }, pr => adicionar(pr.id, null));
@@ -1170,7 +1205,7 @@ VIEWS.editor = {
     };
     const carrinho = novo => {
       $('#eCar').innerHTML = E.itens.length ? E.itens.map((i, k) => `<div class="ln" data-pid="${esc(i.produto_id)}">
-        <div><div class="nm">${esc(i.nome)}</div><div class="pr">${R$(i.preco_cent)} / ${esc((i.unidade || 'UN').toLowerCase())} · <button data-preco="${k}">alterar preço</button></div></div>
+        <div class="nmw">${mini(i.produto_id, 40)}<div style="min-width:0"><div class="nm">${esc(i.nome)}</div><div class="pr">${R$(i.preco_cent)} / ${esc((i.unidade || 'UN').toLowerCase())} · <button data-preco="${k}">alterar preço</button></div></div></div>
         <div class="tl">${R$(Math.round(i.qtd * i.preco_cent))}</div>
         <div class="qtd"><button data-menos="${k}" aria-label="menos">−</button><input data-q="${k}" inputmode="decimal" value="${String(i.qtd).replace('.', ',')}"><button data-mais="${k}" aria-label="mais">+</button></div>
         <button class="rm" data-rm="${k}">remover</button></div>`).join('')
@@ -1415,7 +1450,7 @@ VIEWS.produtos = {
     $('#prR').innerHTML = `<div class="resumo-faixa"><div>Produtos<b>${at.length}</b></div><div>Valor em estoque (custo)<b>${R$(at.reduce((s, p) => s + Math.max(0, p.qtd) * p.custo_cent, 0))}</b></div><div>Baixo<b style="color:var(--verm)">${at.filter(p => p.minimo > 0 && p.qtd <= p.minimo).length}</b></div></div>`;
     $('#prL').innerHTML = l.length ? '<div class="lista" id="prLL">' + l.map(p => {
       const baixo = p.qtd < 0 || (p.minimo > 0 && p.qtd <= p.minimo);
-      return `<button class="item" data-p="${esc(p.id)}"><div class="meio"><div class="t">${esc(p.nome)}</div><div class="s">${[p.categoria, p.codigo].filter(Boolean).map(esc).join(' · ') || '—'}${freq[p.id] ? ' · ' + freq[p.id] + ' venda(s)' : ''}</div></div>
+      return `<button class="item" data-p="${esc(p.id)}">${mini(p, 46)}<div class="meio"><div class="t">${esc(p.nome)}</div><div class="s">${[p.categoria, p.codigo].filter(Boolean).map(esc).join(' · ') || '—'}${freq[p.id] ? ' · ' + freq[p.id] + ' venda(s)' : ''}</div></div>
         <div class="dir"><div class="v">${R$(p.preco_cent)}</div><div class="s" style="${baixo ? 'color:var(--verm);font-weight:700' : ''}">${qf(p.qtd, p.unidade)} em estoque</div></div></button>`;
     }).join('') + '</div>' : '<div class="vazio"><b>📦</b>Nenhum produto. Toque em ＋ Produto.</div>';
     if (anim) cascata($('#prLL'));
@@ -1425,12 +1460,19 @@ function abrirProduto(p, pre, depois) {
   const novo = !p, idem = novoIdem();
   p = p || Object.assign({ nome: '', codigo: '', categoria: '', unidade: 'UN', preco_cent: 0, custo_cent: 0, minimo: 0, ativo: 'S' }, pre || {});
   const cats = Array.from(new Set(ST.produtos.map(x => x.categoria).filter(Boolean))).sort();
+  let foto = p.foto || '', fotoMudou = false;
   const f = folha(novo ? 'Novo produto' : p.nome, '', (c, fechar) => {
     const g = id => c.querySelector(id);
+    const guardarTela = () => ({ nome: g('#pdN').value, codigo: g('#pdC').value, categoria: g('#pdCat').value, pr: g('#pdP').value, cu: g('#pdCu').value, u: g('#pdU').value, m: g('#pdM').value, i: g('#pdI') && g('#pdI').value });
+    const voltarTela = t => { g('#pdN').value = t.nome; g('#pdC').value = t.codigo; g('#pdCat').value = t.categoria; g('#pdP').value = t.pr; g('#pdCu').value = t.cu; g('#pdU').value = t.u; g('#pdM').value = t.m; if (g('#pdI')) g('#pdI').value = t.i; };
     const montar = () => {
       c.innerHTML = `
       ${novo ? '' : `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div style="font-size:12px;color:var(--mut)">Em estoque</div><div style="font-size:22px;font-weight:800" id="pdQ">${qf(p.qtd, p.unidade)}</div></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn verde peq" id="pdEnt">＋ Entrada</button>${admin() ? '<button class="btn claro peq" id="pdAj">Ajustar</button>' : ''}<button class="btn claro peq" id="pdH">Histórico</button></div></div>`}
+      <div class="foto-prod"><span id="pdFv">${mini(Object.assign({}, p, { foto: foto }), 88)}</span>
+        <div><label class="btn claro peq" style="display:inline-flex;cursor:pointer">📷 ${foto ? 'Trocar foto' : 'Adicionar foto'}<input type="file" id="pdF" accept="image/*" hidden></label>
+        ${foto ? '<button class="btn claro peq" id="pdFx" style="margin-left:6px">Remover</button>' : ''}
+        <div style="font-size:12px;color:var(--mut);margin-top:6px">Tire uma foto ou escolha da galeria.</div></div></div>
       <label class="f">Nome</label><input class="inp" id="pdN" maxlength="80" value="${esc(p.nome)}">
       <div class="linha2"><div><label class="f">Código de barras</label><input class="inp" id="pdC" maxlength="40" value="${esc(p.codigo)}" placeholder="opcional"></div>
       <div><label class="f">Categoria</label><input class="inp" id="pdCat" list="pdCats" maxlength="40" value="${esc(p.categoria)}"><datalist id="pdCats">${cats.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div></div>
@@ -1443,11 +1485,18 @@ function abrirProduto(p, pre, depois) {
       ligar();
     };
     const ligar = () => {
+      g('#pdF').onchange = e => {
+        const arq = e.target.files && e.target.files[0]; if (!arq) return;
+        reduzirFoto(arq).then(d => { const t = guardarTela(); foto = d; fotoMudou = true; montar(); voltarTela(t); flash(g('#pdFv')); })
+          .catch(er => toast(er.message, 'erro'));
+      };
+      if (g('#pdFx')) g('#pdFx').onclick = () => { const t = guardarTela(); foto = ''; fotoMudou = true; montar(); voltarTela(t); };
       g('#pdS').onclick = e => {
         const nome = g('#pdN').value.trim(), preco = cent(g('#pdP').value), custo = g('#pdCu').value.trim() ? cent(g('#pdCu').value) : 0, min = g('#pdM').value.trim() ? num(g('#pdM').value) : 0;
         const ini = novo ? (num(g('#pdI').value) || 0) : null, codigo = g('#pdC').value.trim();
         const d = { id: novo ? null : p.id, idem: idem, nome: nome, codigo: codigo, categoria: g('#pdCat').value.trim(), preco_cent: preco, custo_cent: custo,
           unidade: g('#pdU').value, minimo: min, ativo: novo || g('#pdA').checked ? 'S' : 'N', estoque_inicial: ini };
+        if (fotoMudou || (novo && foto)) d.foto = foto;
         const r = acao('salvarProduto', d, 'Produto ' + nome, () => {
           if (!nome) throw falha('Informe o nome do produto.');
           if (!(preco >= 0)) throw falha('Informe o preço de venda.');
@@ -1456,6 +1505,7 @@ function abrirProduto(p, pre, depois) {
           if (codigo && ST.produtos.some(x => x.codigo === codigo && x.id !== d.id)) throw falha('Já existe um produto com esse código.');
           if (ST.produtos.some(x => x.nome.toLowerCase() === nome.toLowerCase() && x.id !== d.id)) throw falha('Já existe um produto com esse nome.');
           const campos = { nome: nome, codigo: codigo, categoria: d.categoria, unidade: d.unidade, preco_cent: preco, custo_cent: custo, minimo: r3(min), ativo: d.ativo };
+          if (d.foto !== undefined) campos.foto = d.foto;
           if (novo) { const n = Object.assign({ id: 'P' + idem, qtd: r3(ini || 0), revision: 1 }, campos); ST.produtos.push(n); return n; }
           return Object.assign(p, campos);
         }, e.target);
